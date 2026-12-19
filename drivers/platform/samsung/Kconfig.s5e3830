@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menu "Samsung S5E3830 Machine Selection"
+	depends on ARCH_EXYNOS && SOC_S5E3830
+
+choice
+	prompt "Samsung device target"
+	default MACH_SAMSUNG_A12S
+	help
+	  Select the Samsung device that this kernel will be built for.
+	  Only one device can be selected at a time.
+
+config MACH_SAMSUNG_A12S
+	bool "Samsung Galaxy A12s (SM-A127F)"
+	help
+	  Select this option to build the kernel for the
+	  Samsung Galaxy A12s.
+
+config MACH_SAMSUNG_M12
+	bool "Samsung Galaxy M12 (SM-M127F)"
+	help
+	  Select this option to build the kernel for the
+	  Samsung Galaxy M12.
+
+config MACH_SAMSUNG_A21S
+	bool "Samsung Galaxy A21s (SM-A217F)"
+	help
+	  Select this option to build the kernel for the
+	  Samsung Galaxy A21s.
+
+endchoice
+
+endmenu
