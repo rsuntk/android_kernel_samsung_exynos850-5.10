@@ -137,7 +137,8 @@ struct inet_connection_sock {
 	u32			  icsk_probes_tstamp;
 	u32			  icsk_user_timeout;
 
-	ANDROID_KABI_RESERVE(1);
+	/* XXX: Keep Android KABI reserve */
+	u64			  android_kabi_reserved1;
 
 	u64			  icsk_ca_priv[104 / sizeof(u64)];
 #define ICSK_CA_PRIV_SIZE      (13 * sizeof(u64))
