@@ -69,7 +69,7 @@
 #define BL_OFFSET		(0x0)
 #if defined(CONFIG_SOC_EXYNOS9630)
 #define MAP_INFO_OFFSET (0x200)
-#elif defined(CONFIG_SOC_EXYNOS9610) || defined(CONFIG_SOC_EXYNOS3830)
+#elif defined(CONFIG_SOC_EXYNOS9610) || defined(CONFIG_SOC_S5E3830)
 #define MAP_INFO_OFFSET (256)
 #endif
 #define MAP_INFO_MAX_SIZE (128)
@@ -534,14 +534,12 @@ struct ipc_map_area {
 	__raw_write32((val), (base) + REG_MAILBOX_MCUCTL)
 
 
-#if !defined(CONFIG_SENSORS_SSP) && !defined(CONFIG_SHUB)
 bool ipc_have_sensor_info(struct sensor_map *sensor_map);
 #ifdef CHUB_IPC
 void ipc_set_sensor_id(enum sensor_type type, enum vendor_sensor_list_id id);
 enum vendor_sensor_list_id ipc_get_sensor_id(enum sensor_type type);
 #endif
 void *ipc_get_sensor_base(void);
-#endif
 
 /* channel ctrl functions */
 void ipc_print_channel(void);

@@ -18,7 +18,7 @@
 #include <linux/platform_device.h>
 #include <linux/interrupt.h>
 #include <linux/workqueue.h>
-#include <linux/wakelock.h>
+#include <linux/pm_wakeup.h>
 #include <linux/list.h>
 #include <linux/spinlock.h>
 #include <linux/semaphore.h>
@@ -214,7 +214,7 @@ struct contexthub_ipc_info {
 	struct notifier_block itmon_nb;
 	u32 irq_pin_len;
 	u32 irq_pins[CHUB_IRQ_PIN_MAX];
-	struct wakeup_source ws_reset;
+	struct wakeup_source *ws_reset;
 #ifdef CONFIG_CONTEXTHUB_DEBUG
 	struct work_struct utc_work;
 #endif
@@ -247,7 +247,7 @@ struct contexthub_ipc_info {
 #define ENABLE_SYSRESETREQ			BIT(9)
 #define CHUB_RESET_RELEASE_VALUE 		(0x1)
 
-#elif defined(CONFIG_SOC_EXYNOS3830)
+#elif defined(CONFIG_SOC_S5E3830)
 #define CHUB_DLL_CLK				360000000
 
 #else

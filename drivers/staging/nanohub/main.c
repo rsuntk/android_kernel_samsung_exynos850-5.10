@@ -1175,7 +1175,7 @@ void nanohub_add_dump_request(struct nanohub_data *data)
 		buffer = (uint32_t *)buf->buffer;
 		*buffer = EVT_DEBUG_DUMP;
 		nanohub_io_put_buf(io, buf);
-		wake_lock_timeout(&data->wakelock_read, msecs_to_jiffies(250));
+		__pm_wakeup_event(data->wakelock_read, 250);
 	} else {
 		pr_err("%s: cann't get io buf\n", __func__);
 	}
@@ -1675,7 +1675,7 @@ static void nanohub_process_buffer(struct nanohub_data *data,
 	/* (for wakeup interrupts): hold a wake lock for 250ms so the sensor hal
 	 * has time to grab its own wake lock */
 	if (wakeup)
-		wake_lock_timeout(&data->wakelock_read, msecs_to_jiffies(250));
+		__pm_wakeup_event(data->wakelock_read, 250);
 	release_wakeup(data);
 }
 
@@ -2060,7 +2060,7 @@ struct iio_dev *nanohub_probe(struct device *dev, struct iio_dev *iio_dev)
 	}
 
 	if (own_iio_dev) {
-		iio_dev = iio_device_alloc(sizeof(struct nanohub_data));
+		iio_dev = iio_device_alloc(dev, sizeof(struct nanohub_data));
 		if (!iio_dev)
 			return ERR_PTR(-ENOMEM);
 	}
@@ -2090,8 +2090,7 @@ struct iio_dev *nanohub_probe(struct device *dev, struct iio_dev *iio_dev)
 	for (i = 0; i < READ_QUEUE_DEPTH; i++)
 		nanohub_io_put_buf(&data->free_pool, &buf[i]);
 	atomic_set(&data->kthread_run, 0);
-	wake_lock_init(&data->wakelock_read, WAKE_LOCK_SUSPEND,
-		       "nanohub_wakelock_read");
+	data->wakelock_read = wakeup_source_register(dev, "nanohub_wakelock_read");
 
 	atomic_set(&data->lock_mode, LOCK_MODE_NONE);
 	atomic_set(&data->wakeup_cnt, 0);
@@ -2134,7 +2133,7 @@ fail_irq:
 fail_gpio:
 	free_irq(data->irq, data);
 #endif
-	wake_lock_destroy(&data->wakelock_read);
+	wakeup_source_unregister(data->wakelock_read);
 	vfree(buf);
 fail_vma:
 	if (own_iio_dev)
@@ -2155,7 +2154,7 @@ int nanohub_remove(struct iio_dev *iio_dev)
 #ifdef CONFIG_EXT_CHUB
 	nanohub_release_gpios_irqs(data);
 #endif
-	wake_lock_destroy(&data->wakelock_read);
+	wakeup_source_unregister(data->wakelock_read);
 	vfree(data->vbuf);
 	iio_device_free(iio_dev);
 

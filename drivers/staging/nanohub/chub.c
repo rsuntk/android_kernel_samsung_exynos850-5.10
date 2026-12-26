@@ -22,7 +22,7 @@
 #include <linux/interrupt.h>
 #include <linux/workqueue.h>
 #include <linux/iio/iio.h>
-#include <linux/wakelock.h>
+#include <linux/pm_wakeup.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/random.h>
@@ -33,6 +33,7 @@
 #include <linux/of_gpio.h>
 #include <linux/fcntl.h>
 #include <uapi/linux/sched/types.h>
+#include <soc/samsung/exynos-smc.h>
 
 #ifdef CONFIG_EXYNOS_ITMON
 #include <soc/samsung/exynos-itmon.h>
@@ -56,6 +57,9 @@
 #include "../../soc/samsung/cal-if/pmucal_shub.h"
 
 #define WAIT_TIMEOUT_MS (1000)
+
+#define EXYNOS_SHUB			((u64)2)
+#define EXYNOS_SET_CONN_TZPC		(0)
 enum { CHUB_ON, CHUB_OFF };
 enum { C2A_ON, C2A_OFF };
 
@@ -1102,7 +1106,7 @@ int contexthub_reset(struct contexthub_ipc_info *ipc, bool force_load, enum chub
 	irq_disabled = true;
 
 	atomic_inc(&ipc->in_reset);
-	__pm_stay_awake(&ipc->ws_reset);
+	__pm_stay_awake(ipc->ws_reset);
 
 	/* wait for ipc free */
 	while (atomic_read(&ipc->in_use_ipc)) {
@@ -1200,7 +1204,7 @@ out:
 	}
 	msleep(100); /* wakeup delay */
 	chub_wake_event(&ipc->reset_lock);
-	__pm_relax(&ipc->ws_reset);
+	__pm_relax(ipc->ws_reset);
 	atomic_dec(&ipc->in_reset);
 
 #ifdef CONFIG_SENSORS_SSP
@@ -1532,7 +1536,6 @@ static int contexthub_ipc_hw_init(struct platform_device *pdev,
 					 struct contexthub_ipc_info *chub)
 {
 	int ret;
-	int irq;
 	const char *os;
 	const char *resetmode;
 	const char *selectos;
@@ -1581,7 +1584,7 @@ static int contexthub_ipc_hw_init(struct platform_device *pdev,
 	/* get mailbox interrupt */
 	chub->irq_mailbox = irq_of_parse_and_map(node, 0);
 	if (chub->irq_mailbox < 0) {
-		dev_err(dev, "failed to get irq:%d\n", irq);
+		dev_err(dev, "failed to get irq:%d\n", chub->irq_mailbox);
 		return -EINVAL;
 	}
 
@@ -1612,7 +1615,7 @@ static int contexthub_ipc_hw_init(struct platform_device *pdev,
 		}
 		chub->irq_wdt_disabled = 0;
 	} else {
-		dev_info(dev, "don't use wdt irq:%d\n", irq);
+		dev_info(dev, "don't use wdt irq:%d\n", chub->irq_wdt);
 	}
 
 	/* get MAILBOX SFR */
@@ -1704,7 +1707,7 @@ static int contexthub_ipc_hw_init(struct platform_device *pdev,
 		return -ENODEV;
 	}
 	chub->clkrate = clk_get_rate(clk);
-#if defined(CONFIG_SOC_EXYNOS9630) || defined(CONFIG_SOC_EXYNOS3830)
+#if defined(CONFIG_SOC_EXYNOS9630) || defined(CONFIG_SOC_S5E3830)
 	dev_info(dev, "clk set before: %lu\n", chub->clkrate);
 	clk_set_rate(clk, CHUB_DLL_CLK);
 	msleep(10);
@@ -1911,7 +1914,7 @@ static int contexthub_ipc_probe(struct platform_device *pdev)
 	chub->chub_rt_log.buffer_size = SZ_512K * 2;
 	chub->chub_rt_log.write_index = 0;
 
-	wakeup_source_init(&chub->ws_reset, "chub_reboot");
+	chub->ws_reset = wakeup_source_register(chub->dev, "chub_reboot");
 	dev_info(chub->dev, "%s with %s FW and %lu clk is done\n",
 					__func__, chub->os_name, chub->clkrate);
 	return 0;
@@ -1928,7 +1931,7 @@ static int contexthub_ipc_remove(struct platform_device *pdev)
 {
 	struct contexthub_ipc_info *chub = platform_get_drvdata(pdev);
 
-	wakeup_source_trash(&chub->ws_reset);
+	wakeup_source_unregister(chub->ws_reset);
 #ifdef CONFIG_SENSORS_SSP
 	ssp_device_remove(pdev);
 #elif defined(CONFIG_SHUB)
