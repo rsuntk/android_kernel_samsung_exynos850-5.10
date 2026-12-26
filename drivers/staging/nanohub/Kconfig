@@ -11,6 +11,26 @@ config NANOHUB
 
 if NANOHUB
 
+config NANOHUB_SPI
+	bool "Nanohub SPI"
+	default N
+	help
+	  Enable nanohub SPI support.
+
+	  Either this or NANOHUB_I2C should be selected.
+
+	  If in doubt, say Y here.
+
+config NANOHUB_I2C
+	bool "Nanohub I2C"
+	default N
+	help
+	  Enable nanohub I2C support.
+
+	  Either this or NANOHUB_SPI should be selected.
+
+	  If in doubt, say N here.
+
 config NANOHUB_MAILBOX
 	bool "Nanohub Mailbox"
 	default Y
@@ -21,22 +41,22 @@ config NANOHUB_MAILBOX
 
 	  If in doubt, say N here.
 
-config SENSOR_DRV
-	bool "Sensor driver to support exynos sensor Hal"
-	default N
+config CHRE_SENSORHUB_HAL
+	bool "CHRE sensor Hal support"
+	default Y
 	help
-	  Enable sensorhub hal support.
+	  Enable chre sensorhub hal support.
 
 config CONTEXTHUB_DEBUG
 	bool "Nanohub debug"
 	default N
 	help
-	  Enable nanohub device debug message
+	  Eanble nanohub device debug message
 
-config CONTEXTHUB_SENSOR_DEBUG
-	bool "Nanohub sensor debug"
+config CONTEXTHUB_DEBUG_MODE
+	bool "Contexthub reset brings kernel panic"
 	default N
 	help
-	  Enable nanohub seneor alive check
+	  Eanble kernel panic with contexthub FW error
 
 endif # NANOHUB
