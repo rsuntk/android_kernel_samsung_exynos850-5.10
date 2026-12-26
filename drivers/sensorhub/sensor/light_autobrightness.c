@@ -15,7 +15,6 @@
 
 #include <linux/of_gpio.h>
 #include <linux/slab.h>
-#include <linux/workqueue.h>
 
 #include "light_autobrightness.h"
 #include "../comm/shub_comm.h"
@@ -27,10 +26,6 @@
 
 #define CAMERA_LUX_ENABLE		-1
 #define CAMERA_LUX_DISABLE		-2
-#define CAMERA_LUX_TRIGGER_DELAY_MS	100
-
-static void camera_lux_trigger_work_func(struct work_struct *work);
-static DECLARE_DELAYED_WORK(camera_lux_trigger_work, camera_lux_trigger_work_func);
 
 static int init_light_autobrightness_variable(void)
 {
@@ -67,8 +62,7 @@ static void parse_dt_light_autobrightness(struct device *dev)
 
 static int set_light_ab_camera_hysteresis(void)
 {
-	return 0;
-#if 0
+	int ret = 0;
 	int buf[4];
 	struct light_autobrightness_data *data = get_sensor(SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)->data;
 
@@ -91,7 +85,6 @@ static int set_light_ab_camera_hysteresis(void)
 	shub_infof("%d %d %d %d\n", buf[0], buf[1], buf[2], buf[3]);
 
 	return ret;
-#endif
 }
 
 static void report_camera_lux_data(int lux)
@@ -107,22 +100,6 @@ static void report_camera_lux_data(int lux)
 			       sensor->report_event_size);
 }
 
-static void camera_lux_trigger_work_func(struct work_struct *work)
-{
-	struct light_autobrightness_data *data = get_sensor(SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)->data;
-
-	if (!get_sensor_enabled(SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)) {
-		shub_infof("not enabled, skip camera lux request");
-		return;
-	}
-
-	if (data->camera_lux_en)
-		return;
-
-	data->camera_lux_en = true;
-	report_camera_lux_data(CAMERA_LUX_ENABLE);
-}
-
 static int sync_light_autobrightness_status(void)
 {
 	set_light_ab_camera_hysteresis();
@@ -134,22 +111,12 @@ static int enable_light_autobrightness(void)
 	struct light_autobrightness_data *data = get_sensor(SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)->data;
 
 	data->light_ab_log_cnt = 0;
-	/*
-	 * Also reached from sync_sensors_enable_state() after a hub reset with
-	 * the sensor still enabled: re-arm so a fresh request is sent.
-	 */
-	data->camera_lux_en = false;
-	mod_delayed_work(system_wq, &camera_lux_trigger_work,
-			 msecs_to_jiffies(CAMERA_LUX_TRIGGER_DELAY_MS));
 	return 0;
 }
 
 static int disable_light_autobrightness(void)
 {
 	struct light_autobrightness_data *data = get_sensor(SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)->data;
-
-	/* the work takes no sensor locks, safe under enabled_mutex */
-	cancel_delayed_work_sync(&camera_lux_trigger_work);
 
 	if (data->camera_lux_en) {
 		data->camera_lux_en = false;
@@ -217,15 +184,11 @@ static int inject_light_ab_additional_data(char *buf, int count)
 		shub_errf("camera lux length error %d", count);
 		return -EINVAL;
 	}
-	memcpy(&data->camera_lux, buf, sizeof(int32_t));
-
-	if (!data->camera_lux_en) {
-		shub_infof("cam_lux %d dropped, not requested", data->camera_lux);
-		return 0;
-	}
-
+	data->camera_lux = *((int32_t *)(buf));
 	shub_infof("cam_lux %d", data->camera_lux);
-	report_camera_lux_data(data->camera_lux);
+
+	if (data->camera_lux_en)
+		report_camera_lux_data(data->camera_lux);
 	return 0;
 }
 

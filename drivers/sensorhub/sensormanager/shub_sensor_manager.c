@@ -88,9 +88,6 @@ struct init_func_t init_sensor_funcs[] = {
 	{SENSOR_TYPE_ROTATION_VECTOR, init_rotation_vector},
 	{SENSOR_TYPE_GAME_ROTATION_VECTOR, init_game_rotation_vector},
 	{SENSOR_TYPE_LED_COVER_EVENT, init_led_cover_event},
-	{SENSOR_TYPE_LIGHT_IR, init_light_ir},
-	{SENSOR_TYPE_DROP_CLASSIFIER, init_drop_classifier},
-	{SENSOR_TYPE_SEQUENTIAL_STEP, init_sequential_step},
 };
 
 struct sensor_key_type {
@@ -133,7 +130,6 @@ struct sensor_key_type sensor_key_table[] = {
 	{SENSOR_TYPE_SS_ACTIVITY_TRACKER, "AT"},
 	{SENSOR_TYPE_POCKET_MODE, "POCKET"},
 	{SENSOR_TYPE_POCKET_POS_MODE, "POCKET_POSE"},
-	{SENSOR_TYPE_DROP_CLASSIFIER, "DROPCLASSIFIER"},
 };
 
 struct sensor_wakeup_count_type {
@@ -246,7 +242,7 @@ int enable_sensor(int type, char *buf, int buf_len)
 		shub_info("ADD scontext : %s, type %d", sensor->name, type);
 	}
 
-	if (type != SENSOR_TYPE_SCONTEXT && type != SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)
+	if (type != SENSOR_TYPE_SCONTEXT)
 		ret = shub_send_command(CMD_ADD, type, 0, send_buffer, send_buffer_len);
 
 	if (ret < 0) {
@@ -316,7 +312,7 @@ int disable_sensor(int type, char *buf, int buf_len)
 		shub_info("REMOVE scontext : %s, type %d", sensor->name, type);
 	}
 
-	if (type != SENSOR_TYPE_SCONTEXT && type != SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS)
+	if (type != SENSOR_TYPE_SCONTEXT)
 		ret = shub_send_command(CMD_REMOVE, type, 0, send_buffer, send_buffer_len);
 
 	if (ret < 0) {
@@ -361,10 +357,9 @@ int batch_sensor(int type, uint32_t sampling_period, uint32_t max_report_latency
 	if (sensor->enabled &&
 	    (sensor->sampling_period != sampling_period || sensor->max_report_latency != max_report_latency)) {
 		shub_infof("CHANGE RATE %s, %d(%d, %d)", sensor->name, type, sampling_period, max_report_latency);
-		sensor->change_timestamp = get_current_timestamp();
 		memcpy(&buf[0], &sampling_period, 4);
 		memcpy(&buf[4], &max_report_latency, 4);
-		if (type != SENSOR_TYPE_SCONTEXT && type != SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS) {
+		if (type != SENSOR_TYPE_SCONTEXT) {
 			ret = shub_send_command(CMD_CHANGERATE, type, 0, buf, sizeof(buf));
 			if (ret < 0)
 				shub_errf("shub_send_command failed");
@@ -392,12 +387,6 @@ int flush_sensor(int type)
 		return -EINVAL;
 	}
 
-	if (type == SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS) {
-		char meta[9] = {0, };
-		shub_report_sensordata(type, 0, meta, sensor->report_event_size);
-		return 0;
-	}
-
 	if (type != SENSOR_TYPE_SCONTEXT)
 		ret = shub_send_command(CMD_GETVALUE, type, SENSOR_FLUSH, NULL, 0);
 
@@ -420,8 +409,7 @@ int inject_sensor_additional_data(int type, char *buf, int buf_len)
 	if (sensor->funcs && sensor->funcs->inject_additional_data)
 		ret = sensor->funcs->inject_additional_data(buf, buf_len);
 	else
-		ret = shub_send_command(CMD_SETVALUE, type, DATA_INJECTION, buf,
-							buf_len > SHUB_MSG_BUFFER_SIZE ? SHUB_MSG_BUFFER_SIZE : buf_len);
+		ret = shub_send_command(CMD_SETVALUE, type, DATA_INJECTION, buf, buf_len);
 
 	return ret;
 }
@@ -448,6 +436,7 @@ void print_sensor_debug(int type)
 int get_sensor_value(int type, char *dataframe, int *index, struct sensor_event *event, int frame_len)
 {
 	struct shub_sensor *sensor = get_sensor(type);
+	int receive_event_size;
 	int ret = 0;
 	u64 current_timestamp = get_current_timestamp();
 #if defined(CONFIG_SHUB_DEBUG) && defined(CONFIG_SHUB_MTK)
@@ -468,10 +457,11 @@ int get_sensor_value(int type, char *dataframe, int *index, struct sensor_event 
 		if (ret < 0)
 			return ret;
 	} else {
-		memcpy(event->value, dataframe + *index, sensor->receive_event_size);
-		*index += sensor->receive_event_size;
+		receive_event_size = sensor->receive_event_size;
+		memcpy(event->value, dataframe + *index, receive_event_size);
+		memcpy(sensor->last_event_buffer.value, dataframe + *index, receive_event_size);
+		*index += receive_event_size;
 	}
-	memcpy(sensor->last_event_buffer.value, event->value, sensor->receive_event_size);
 
 	if (*index + sizeof(event->timestamp) > frame_len)
 		return -EINVAL;
@@ -616,7 +606,8 @@ void print_big_data(void)
 	for (i = 0; i < size; i++) {
 		struct shub_sensor *sensor = get_sensor(sensor_wakeup_list[i].uid);
 		if (sensor)
-			shub_infof("%s wakeup_cnt %d", sensor->name, sensor_wakeup_list[i].wakeup_count);
+			shub_info("%s: %s wakeup_cnt %d",
+				__func__, sensor->name, sensor_wakeup_list[i].wakeup_count);
 	}
 }
 
@@ -648,7 +639,8 @@ int parsing_big_data(char *dataframe, int *index, int frame_len)
 				for (j = 0; j < size; j++) {
 					if (sensor_wakeup_list[j].uid == uid) {
 						sensor_wakeup_list[j].wakeup_count += wakeup_count;
-						shub_infof("%s(%d) increase by %d", sensor->name, uid, wakeup_count);
+						shub_info("%s: %s(%d) increase by %d",
+							__func__, sensor->name, uid, wakeup_count);
 						break;
 					}
 				}
@@ -657,14 +649,15 @@ int parsing_big_data(char *dataframe, int *index, int frame_len)
 					sensor_wakeup_list[j].uid = uid;
 					sensor_wakeup_list[j].wakeup_count += wakeup_count;
 					sensor_wakeup_list_size++;
-					shub_infof("%s(%d) initialize to %d", sensor->name, uid, wakeup_count);
+					shub_info("%s: %s(%d) initialize to %d",
+						__func__, sensor->name, uid, wakeup_count);
 				}
 
 				if (wakeup_count > 0)
-					shub_infof("%s wakeup_cnt %d",
-						sensor->name, sensor_wakeup_list[j].wakeup_count);
+					shub_info("%s: %s wakeup_cnt %d",
+						__func__, sensor->name, sensor_wakeup_list[j].wakeup_count);
 			} else {
-				shub_errf("invalid uid (%d)", uid);
+				shub_err("%s: invalid uid (%d)", __func__, uid);
 			}
 		}
 		break;
@@ -704,64 +697,50 @@ unsigned int get_bigdata_wakeup_reason(char *buf)
 		index = 1;
 
 	memcpy(buf, f + index, length - index);
-	shub_errf("%s(%d)", f + index, length - index);
+	shub_err("%s: %s(%d)", __func__, f + index, length - index);
 	return length - index;
 }
 
-int get_sensors_legacy_probe_state(uint64_t *buf)
+uint64_t get_sensors_legacy_probe_state(void)
 {
-	int size = sizeof(sensor_manager->sensor_probe_state);
-
-	memcpy(buf, sensor_manager->sensor_probe_state, size);
-	return size;
+	return sensor_manager->sensor_probe_state[0];
 }
 
-int get_sensors_legacy_enable_state(uint64_t *buf)
+uint64_t get_sensors_legacy_enable_state(void)
 {
-	uint64_t en_state[2] = {0, };
-	int size = sizeof(en_state);
 	int type;
-	int32_t index = 0;
-	int32_t interval = sizeof(en_state[0]) * BITS_PER_BYTE;
+	uint64_t en_state = 0;
 
 	for (type = 0; type < SENSOR_TYPE_LEGACY_MAX; type++) {
-		if (get_sensor_enabled(type)) {
-			index = type < interval ? 0 : 1;
-			en_state[index] |= (1ULL << type % interval);
-		}
+		if (get_sensor_enabled(type))
+			en_state |= (1ULL << type);
 	}
-	memcpy(buf, en_state, size);
 
-	return size;
+	return en_state;
 }
 
 int get_sensors_scontext_probe_state(uint64_t *buf)
 {
-	int size = sizeof(sensor_manager->scontext_probe_state);
+	int size = sizeof(sensor_manager->sensor_probe_state) - sizeof(sensor_manager->sensor_probe_state[0]);
 
-	memcpy(buf, sensor_manager->scontext_probe_state, size);
+	memcpy(buf, &sensor_manager->sensor_probe_state[1], size);
 	return size;
 }
 
 bool get_sensor_probe_state(int type)
 {
-	int interval, index;
-
 	if (type == SENSOR_TYPE_SCONTEXT || type == SENSOR_TYPE_SENSORHUB || type == SENSOR_TYPE_HUB_DEBUGGER)
 		return true;
 
-	if (type < SENSOR_TYPE_LEGACY_MAX) {
-		interval = sizeof(sensor_manager->sensor_probe_state[0]) * BITS_PER_BYTE;
-		index = type < interval ? 0 : 1;
-		return (sensor_manager->sensor_probe_state[index]) & (1ULL << (type % interval));
-	}
+	if (type < SENSOR_TYPE_LEGACY_MAX)
+		return (sensor_manager->sensor_probe_state[0]) & (1ULL << type);
 
 	if (type > SENSOR_TYPE_SS_BASE && type < SENSOR_TYPE_SS_MAX) {
 		int32_t ss_type = type - SENSOR_TYPE_SS_BASE;
-		interval = sizeof(sensor_manager->scontext_probe_state[0]) * BITS_PER_BYTE;
-		index = ss_type < interval ? 0 : 1;
+		int32_t interval = sizeof(sensor_manager->sensor_probe_state[1]) * BITS_PER_BYTE;
+		int32_t index = ss_type < interval ? 1 : 2;
 
-		return (sensor_manager->scontext_probe_state[index]) & (1ULL << (ss_type % interval));
+		return (sensor_manager->sensor_probe_state[index]) & (1ULL << (ss_type % interval));
 	}
 
 	return false;
@@ -869,28 +848,18 @@ static void set_sensor_probe_state(void)
 {
 	struct shub_system_info *system_info = get_shub_system_info();
 
-	memcpy(sensor_manager->sensor_probe_state, system_info->scan_sensor_probe,
-	       sizeof(sensor_manager->sensor_probe_state));
-	memcpy(sensor_manager->scontext_probe_state, &system_info->scan_scontext_probe,
-	       sizeof(sensor_manager->scontext_probe_state));
+	memcpy(sensor_manager->sensor_probe_state, system_info->scan, sizeof(sensor_manager->sensor_probe_state));
 
-	sensor_manager->sensor_probe_state[0] |= (1ULL << SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS);
-	sensor_manager->sensor_probe_state[0] &= ~(1ULL << SENSOR_TYPE_LIGHT);
-
-	shub_info("sensor probe state : 0x%llx, 0x%llx, scontext probe state : 0x%llx, 0x%llx",
-		  sensor_manager->sensor_probe_state[0], sensor_manager->sensor_probe_state[1],
-		  sensor_manager->scontext_probe_state[0], sensor_manager->scontext_probe_state[1]);
+	shub_info("probe state 0x%llx, 0x%llx, 0x%llx", sensor_manager->sensor_probe_state[0],
+		  sensor_manager->sensor_probe_state[1], sensor_manager->sensor_probe_state[2]);
 }
 
 static inline int get_probed_legacy_count(void)
 {
 	int type = 0, count = 0;
-	int32_t interval = sizeof(sensor_manager->sensor_probe_state[0]) * BITS_PER_BYTE;
-	int32_t index = 0;
 
 	for (type = 0; type < SENSOR_TYPE_LEGACY_MAX; type++) {
-		index = type < interval ? 0 : 1;
-		if ((sensor_manager->sensor_probe_state[index]) & (1ULL << type % interval))
+		if ((sensor_manager->sensor_probe_state[0]) & (1ULL << type))
 			count++;
 	}
 	return count;
@@ -931,16 +900,6 @@ int get_sensor_spec_from_hub(void)
 			memcpy(&sensor->spec, &specs[i], sizeof(struct sensor_spec_t));
 		else if (specs[i].uid != 0)
 			shub_errf("sensor is probed, but sensor spec is reported");
-	}
-
-	{
-		struct shub_sensor *ab_sensor = get_sensor(SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS);
-		if (ab_sensor && ab_sensor->spec.uid != SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS) {
-			memset(&ab_sensor->spec, 0, sizeof(struct sensor_spec_t));
-			ab_sensor->spec.uid = SENSOR_TYPE_LIGHT_AUTOBRIGHTNESS;
-			strlcpy(ab_sensor->spec.name, "auto_brightness", sizeof(ab_sensor->spec.name));
-			ab_sensor->spec.vendor = 0;
-		}
 	}
 
 	return ret;
